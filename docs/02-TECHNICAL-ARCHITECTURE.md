@@ -73,81 +73,41 @@ flowchart TB
 
 ## 2. Directory Structure
 
+The layout follows the Midaz services.
+
 ```
-plugin-receivables/
-├── cmd/
-│   └── app/
-│       └── main.go                             # Service entrypoint, graceful shutdown, DI
+midaz-receivables-plugin/
+├── cmd/app/main.go                 # Logger, bootstrap.InitServers and Run
 ├── internal/
 │   ├── bootstrap/
-│   │   ├── config.go                           # Configuration struct with env tags
-│   │   ├── service.go                          # Dependency injection container & HTTP runner
-│   │   └── config_test.go                      # Configuration unit tests
-│   ├── domain/
-│   │   ├── account.go                          # Entity: ReceivablesAccount
-│   │   ├── connection.go                       # Entity: AcquirerConnection (credentials, status)
-│   │   ├── sale.go                             # Entity: Sale, Installment, Status
-│   │   ├── settlement.go                       # Entity: MatcherSettlementResult
-│   │   ├── acquirer.go                         # Port: AcquirerProvider interface
-│   │   ├── midaz_client.go                     # Port: IMidazLedgerClient interface
-│   │   ├── matcher_client.go                   # Port: IMatcherClient interface
-│   │   └── repository.go                       # Port: IReceivablesRepository interface
+│   │   ├── config.go               # Environment variables and their validation
+│   │   ├── service.go              # InitServers (opens everything) and Run (serves until it is told to stop)
+│   │   ├── app.go                  # Connects repositories and clients to the use cases, and these to the routes
+│   │   └── sales-sync-worker.go    # Syncs each connection on its interval and imports the EDI inbox
+│   ├── domain/                     # Entities, rules and typed errors. No database, no HTTP
 │   ├── services/
-│   │   ├── command/
-│   │   │   ├── create_receivables_account.go   # Provisions account in Midaz & persists locally
-│   │   │   ├── create_acquirer_connection.go   # Binds acquirer credentials to account
-│   │   │   ├── sync_acquirer_connection.go     # Pulls sales/calendar for a given connection
-│   │   │   ├── ingest_acquirer_sale.go         # Ingests sale, calculates MDR, posts to Midaz
-│   │   │   ├── settle_matched_receivable.go    # Transfers from @receivables to @checking
-│   │   │   └── ensure_acquirer_accounts.go     # Validates @external/acquirer_* accounts
-│   │   └── query/
-│   │       ├── get_receivables_account.go      # Retrieves account by ID or alias
-│   │       ├── list_acquirer_connections.go    # Lists connections for an account
-│   │       ├── get_receivables_calendar.go     # Queries installment schedule by date range
-│   │       └── get_manifest.go                 # Midaz Console plugin manifest
+│   │   ├── command/                # One file per operation that changes something (ingest-sale.go, settle-deposit.go...)
+│   │   └── query/                  # One file per operation that only reads (get-sales.go, get-agenda.go...)
 │   ├── adapters/
-│   │   ├── providers/
-│   │   │   ├── factory.go                      # AcquirerProvider resolver
-│   │   │   ├── sumup/
-│   │   │   │   ├── client.go                   # SumUp REST API client
-│   │   │   │   ├── parser.go                   # Normalization of SumUp sales & payouts
-│   │   │   │   └── webhook_handler.go          # Webhook validation & payload extraction
-│   │   │   └── pagbank/
-│   │   │       ├── client.go                   # PagBank API client
-│   │   │       ├── parser.go                   # Normalization of PagBank orders & charges
-│   │   │       └── webhook_handler.go          # Webhook validation & payload extraction
-│   │   ├── http/
-│   │   │   ├── in/
-│   │   │   │   ├── router.go                   # Fiber router setup & middleware attachment
-│   │   │   │   ├── account_handler.go          # Account provisioning & query endpoints
-│   │   │   │   ├── connection_handler.go       # Connection binding & sync trigger endpoints
-│   │   │   │   ├── sumup_webhook_handler.go    # Webhook receiver for SumUp events
-│   │   │   │   ├── pagbank_webhook_handler.go  # Webhook receiver for PagBank events
-│   │   │   │   ├── matcher_webhook_handler.go  # Webhook receiver for Matcher 6 match events
-│   │   │   │   ├── manifest_handler.go         # /api/manifest endpoint
-│   │   │   │   └── health_handler.go           # Health & readiness probes
-│   │   │   └── out/
-│   │   │       ├── midaz_client.go             # Midaz Onboarding & Transaction client
-│   │   │       └── matcher_client.go           # Matcher 6 Ingestion & Run client
-│   │   └── postgres/
-│   │       ├── repository.go                   # PostgreSQL state storage implementation
-│   │       ├── migrator.go                     # Embedded golang-migrate runner
-│   │       └── migrations/
-│   │           ├── 000001_init_schema.up.sql
-│   │           └── 000001_init_schema.down.sql
-│   ├── crypto/
-│   │   ├── encryptor.go                        # AES-256-GCM encryption & decryption engine
-│   │   └── encryptor_test.go                   # Cryptographic unit tests
-│   └── workers/
-│       ├── connection_sync_worker.go           # Periodic background sync of active connections
-│       └── matcher_upload_worker.go            # Periodic background upload of Source A records
-├── docs/                                       # Technical documentation suite
-├── examples/                                   # Example JSON payloads
-├── Dockerfile                                  # Multi-stage production build
-├── docker-compose.yml                          # Turnkey local environment
-├── go.mod
-└── go.sum
+│   │   ├── http/in/                # Fiber routes, access rules and handlers. Errors become HTTP only in http.go
+│   │   ├── http/out/               # Clients of Midaz and of the Open Finance plugin
+│   │   ├── postgres/               # Connection, migrator and one package per entity
+│   │   │   ├── account/            #   <entity>.postgresql.go, its generated _mock.go and its test
+│   │   │   ├── connection/
+│   │   │   ├── installment/
+│   │   │   ├── sale/
+│   │   │   └── migrations/         #   Embedded in the binary; new migrations go here
+│   │   └── providers/              # SumUp, PagBank, Aditum and the verification of their webhooks
+│   └── crypto/                     # AES-256-GCM encryption of the credentials
+├── test/
+│   ├── endpoints/                  # Every route over HTTP on a real PostgreSQL
+│   └── integration/midaz/          # Client contract against a real Midaz
+└── docs/
 ```
+
+- Each repository and client declares its interface beside the implementation. `go generate ./...` rebuilds the mocks.
+- Every use case, query and external call opens an OpenTelemetry span (`command.*`, `query.*`, `postgres.*`). They are exported only with `ENABLE_TELEMETRY=true` and `OTEL_EXPORTER_OTLP_ENDPOINT`.
+- Each request is logged with its method, path, status, duration and `X-Request-Id`. The body and the query string are never logged.
 
 ---
 

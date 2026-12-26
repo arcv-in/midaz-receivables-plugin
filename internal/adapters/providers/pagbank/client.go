@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	libCommons "github.com/LerianStudio/lib-commons/v2/commons"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/providers/webhookauth"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/shopspring/decimal"
@@ -62,6 +63,11 @@ func (a *Adapter) getToken(creds *domain.ConnectionCredentials) string {
 
 // ValidateCredentials verifies API token against the PagBank charges API.
 func (a *Adapter) ValidateCredentials(ctx context.Context, creds *domain.ConnectionCredentials) error {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "pagbank.validate_credentials")
+	defer span.End()
+
 	token := a.getToken(creds)
 	if token == "" {
 		return ErrMissingToken
@@ -99,6 +105,11 @@ func (a *Adapter) ValidateCredentials(ctx context.Context, creds *domain.Connect
 // FetchSales retrieves the sales of the EDI statement or, for an account token, the settled and authorized
 // charges, which have no fee.
 func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCredentials, filter domain.SalesFilter) ([]domain.Sale, error) {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "pagbank.fetch_sales")
+	defer span.End()
+
 	token := a.getToken(creds)
 	if token == "" {
 		return nil, ErrMissingToken
@@ -225,6 +236,11 @@ func (a *Adapter) FetchPayoutSchedule(ctx context.Context, creds *domain.Connect
 // CompleteSale looks for the customer in the order of the charge, the only place where PagBank tells it. The
 // sale does not depend on it: without an answer, it goes on without a customer.
 func (a *Adapter) CompleteSale(ctx context.Context, creds *domain.ConnectionCredentials, sale *domain.Sale) error {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "pagbank.complete_sale")
+	defer span.End()
+
 	if sale.Customer != nil || sale.TID == "" || usesEDI(creds) {
 		return nil
 	}

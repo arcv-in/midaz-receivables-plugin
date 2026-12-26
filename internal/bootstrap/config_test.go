@@ -2,7 +2,9 @@ package bootstrap
 
 import (
 	"testing"
+	"time"
 
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/services/command"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -122,4 +124,35 @@ func TestConfig_Validate(t *testing.T) {
 		cfg.InternalAPIToken = ""
 		assert.Error(t, cfg.Validate())
 	})
+}
+
+// TestConfig_Telemetry tests that telemetry without a collector is refused, instead of failing in silence.
+func TestConfig_Telemetry(t *testing.T) {
+	cfg := Config{
+		CredentialsEncryptionKey: "12345678901234567890123456789012", MidazOrganizationID: "org", MidazLedgerID: "led", DBPassword: "db-pass",
+		InternalAPIToken: "0123456789abcdef0123456789abcdef", EnableTelemetry: true,
+	}
+	assert.ErrorContains(t, cfg.Validate(), "OTEL_EXPORTER_OTLP_ENDPOINT")
+
+	cfg.OtelColExporterEndpoint = "collector:4317"
+	assert.NoError(t, cfg.Validate())
+
+	cfg.GatewayAPIToken = cfg.InternalAPIToken
+	assert.ErrorContains(t, cfg.Validate(), "must be different")
+
+	cfg.GatewayAPIToken = "short"
+	assert.ErrorContains(t, cfg.Validate(), "GATEWAY_API_TOKEN")
+}
+
+// TestConfig_Options tests that what makes no sense gets the default, and that no overlap is a choice.
+func TestConfig_Options(t *testing.T) {
+	cfg := Config{MidazOrganizationID: "org", MidazLedgerID: "led", SalesSyncOverlapHours: -1}
+	assert.Equal(t, command.Options{OrganizationID: "org", LedgerID: "led", SyncBackfill: 30 * 24 * time.Hour, SyncOverlap: 24 * time.Hour,
+		SyncWindow: 24 * time.Hour, SyncPageSize: 100}, cfg.commandOptions())
+
+	cfg = Config{SalesSyncInitialBackfillDays: 2, SalesSyncWindowHours: 3, SalesSyncPageSize: 5}
+	assert.Equal(t, command.Options{SyncBackfill: 48 * time.Hour, SyncWindow: 3 * time.Hour, SyncPageSize: 5}, cfg.commandOptions())
+
+	cfg = Config{SalesSyncTickSeconds: 1, SyncIntervalMinutes: 2, SalesSyncTimeoutMinutes: 3, AditumEdiInboxDir: " /inbox "}
+	assert.Equal(t, WorkerOptions{Tick: time.Second, Interval: 2 * time.Minute, Timeout: 3 * time.Minute, InboxDir: "/inbox"}, cfg.workerOptions())
 }

@@ -2,7 +2,7 @@
 
 package midaz
 
-// Client tests: run the plugin's real MidazClient (internal/adapters/http/out)
+// Client tests: run the plugin's real client (internal/adapters/http/out/midaz)
 // against the real Midaz. They describe the EXPECTED behaviour in the new
 // pattern (single @external/BRL, "_" in aliases). A failure here is a bug in
 // the client (or a domain alias still using "/"), not in the test.
@@ -12,26 +12,23 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/http/out"
-	"github.com/LerianStudio/midaz-plugin-receivables/internal/bootstrap"
+	out "github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/http/out/midaz"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
-func newClient(l Ledger) *out.MidazClient {
-	cfg := &bootstrap.Config{
-		MidazOnboardingURL:  onboardingURL(),
-		MidazTransactionURL: transactionURL(),
-		MidazOrganizationID: l.OrgID,
-		MidazLedgerID:       l.LedgerID,
+func newClient() *out.Client {
+	options := out.Options{
+		OnboardingURL:  onboardingURL(),
+		TransactionURL: transactionURL(),
 	}
-	return out.NewMidazClient(cfg, nil)
+	return out.NewClient(options, nil)
 }
 
 func TestClient_CheckAccountExists(t *testing.T) {
 	l := NewLedger(t)
-	c := newClient(l)
+	c := newClient()
 	ctx := context.Background()
 
 	alias := uniq("@receivables")
@@ -53,7 +50,7 @@ func TestClient_CheckAccountExists(t *testing.T) {
 
 func TestClient_CreateAccountAndSubAccount(t *testing.T) {
 	l := NewLedger(t)
-	c := newClient(l)
+	c := newClient()
 	ctx := context.Background()
 
 	parentAlias := uniq("@receivables")
@@ -86,7 +83,7 @@ func TestClient_CheckAccountExistsFindsExternalBRL(t *testing.T) {
 	// @external/BRL is not addressable by /accounts/alias/{alias}; the client must use
 	// /accounts/external/BRL for it.
 	l := NewLedger(t)
-	ok, err := newClient(l).CheckAccountExists(context.Background(), l.OrgID, l.LedgerID, domain.ExternalBRLAccountAlias)
+	ok, err := newClient().CheckAccountExists(context.Background(), l.OrgID, l.LedgerID, domain.ExternalBRLAccountAlias)
 	if err != nil || !ok {
 		t.Fatalf("%s: want true,nil got %v,%v", domain.ExternalBRLAccountAlias, ok, err)
 	}
@@ -94,7 +91,7 @@ func TestClient_CheckAccountExistsFindsExternalBRL(t *testing.T) {
 
 func TestClient_EnsureAcquirerInternalAccount(t *testing.T) {
 	l := NewLedger(t)
-	c := newClient(l)
+	c := newClient()
 	alias, err := c.EnsureAcquirerInternalAccount(context.Background(), l.OrgID, l.LedgerID, domain.AcquirerSumUp)
 	if err != nil {
 		t.Fatalf("EnsureAcquirerInternalAccount(SUMUP): %v", err)
@@ -106,7 +103,7 @@ func TestClient_EnsureAcquirerInternalAccount(t *testing.T) {
 
 func TestClient_PostTransactionFromExternalBRL(t *testing.T) {
 	l := NewLedger(t)
-	c := newClient(l)
+	c := newClient()
 	acc := uniq("@receivables_sumup")
 	l.MustAccount(t, acc, "deposit", "")
 
@@ -130,7 +127,7 @@ func TestClient_PostTransactionFromExternalBRL(t *testing.T) {
 
 func TestClient_PendingAndCommit(t *testing.T) {
 	l := NewLedger(t)
-	c := newClient(l)
+	c := newClient()
 	ctx := context.Background()
 	src := uniq("@receivables_sumup")
 	dst := uniq("@bank_itau")
@@ -172,7 +169,7 @@ func TestClient_PendingAndCommit(t *testing.T) {
 
 func TestClient_PostTransactionRetryDoesNotDoublePost(t *testing.T) {
 	l := NewLedger(t)
-	c := newClient(l)
+	c := newClient()
 	acc := uniq("@receivables_sumup")
 	l.MustAccount(t, acc, "deposit", "")
 
@@ -207,7 +204,7 @@ func TestClient_PostTransactionRetryDoesNotDoublePost(t *testing.T) {
 // its own metadata, net to the bank and MDR to the fee account.
 func TestClient_MultiSourceNto1(t *testing.T) {
 	l := NewLedger(t)
-	c := newClient(l)
+	c := newClient()
 	recv := uniq("@receivables_sumup")
 	bank := uniq("@bank_itau")
 	fee := uniq("@fees_sumup")
@@ -263,7 +260,7 @@ func TestClient_MultiSourceNto1(t *testing.T) {
 // the bank account once, and the external account ends as if the receivables had gone straight to the bank.
 func TestClient_DepositThenWriteOffCountTheMoneyOnce(t *testing.T) {
 	l := NewLedger(t)
-	c := newClient(l)
+	c := newClient()
 	recv, bank, fee := uniq("@receivables_sumup"), uniq("@bank_itau"), uniq("@fees")
 	for _, alias := range []string{recv, bank, fee} {
 		l.MustAccount(t, alias, "deposit", "")
@@ -297,7 +294,7 @@ func TestClient_DepositThenWriteOffCountTheMoneyOnce(t *testing.T) {
 // The fee booked from the agreed rates is corrected by the deposit: the MDR account ends with the real one.
 func TestClient_SettlementCorrectsEstimatedFees(t *testing.T) {
 	l := NewLedger(t)
-	c := newClient(l)
+	c := newClient()
 	ctx := context.Background()
 	acquirer, recv, mdr, bank := uniq("@acquirer_pagbank"), uniq("@receivables"), uniq("@mdr"), uniq("@bank_itau")
 	for _, alias := range []string{acquirer, recv, mdr, bank} {
@@ -342,7 +339,7 @@ func TestClient_SettlementCorrectsEstimatedFees(t *testing.T) {
 // Ownership is checked on the metadata, which Midaz omits from GET /accounts/alias/{alias}.
 func TestClient_FindAccountBringsMetadata(t *testing.T) {
 	l := NewLedger(t)
-	c := newClient(l)
+	c := newClient()
 	ctx := context.Background()
 
 	alias, company := uniq("@receivables"), uuid.NewString()

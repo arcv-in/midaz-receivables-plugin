@@ -22,8 +22,10 @@ import (
 	"time"
 
 	libLog "github.com/LerianStudio/lib-commons/v2/commons/log"
+	libOpentelemetry "github.com/LerianStudio/lib-commons/v2/commons/opentelemetry"
 	httpIn "github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/http/in"
-	httpOut "github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/http/out"
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/http/out/midaz"
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/http/out/openfinance"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/postgres"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/providers"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/providers/aditum"
@@ -32,7 +34,6 @@ import (
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/bootstrap"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/crypto"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/services/command"
-	"github.com/LerianStudio/midaz-plugin-receivables/internal/services/query"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -62,7 +63,7 @@ func (o *outside) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(body)
 	}
-	_, midaz, isMidaz := strings.Cut(r.URL.Path, "/ledgers/")
+	_, rest, isMidaz := strings.Cut(r.URL.Path, "/ledgers/")
 	if !isMidaz {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/v1/internal/"): // Open Finance
@@ -88,7 +89,7 @@ func (o *outside) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(503, map[string]any{"message": "down"})
 		return
 	}
-	parts := strings.Split(midaz, "/")[1:]
+	parts := strings.Split(rest, "/")[1:]
 	switch {
 	case parts[0] == "accounts" && r.Method == "POST":
 		var account map[string]any
@@ -165,37 +166,27 @@ func newEnv(t *testing.T) *env {
 	server := httptest.NewServer(world)
 	t.Cleanup(server.Close)
 
-	cfg := &bootstrap.Config{
-		MidazOnboardingURL: server.URL, MidazTransactionURL: server.URL, OpenFinancePluginURL: server.URL,
-		MidazOrganizationID: uuid.NewString(), MidazLedgerID: uuid.NewString(),
-		InternalAPIToken: internalToken, GatewayAPIToken: gatewayToken,
-		SalesSyncInitialBackfillDays: 30, SalesSyncOverlapHours: 24, SalesSyncWindowHours: 24 * 40, SalesSyncPageSize: 100, SalesSyncTimeoutMinutes: 1,
-	}
 	encryptor, err := crypto.NewGCMEncryptor(strings.Repeat("ab", 32))
 	require.NoError(t, err)
 
-	// From here on, the same wiring as cmd/app.
-	repo := postgres.NewRepository(db)
 	factory := providers.NewFactory()
 	factory.Register(sumup.NewAdapter(server.URL, nil))
 	factory.Register(pagbank.NewAdapter(server.URL, nil))
 	factory.Register(aditum.NewAdapter(server.URL, server.URL, nil))
-	midaz := httpOut.NewMidazClient(cfg, nil)
-	ingest := command.NewIngestAcquirerSaleHandler(repo, midaz, cfg)
-	reverse := command.NewReverseAcquirerSaleHandler(repo, midaz, cfg)
-	settle := command.NewSettleMatchedReceivableHandler(repo, midaz).WithOpenFinanceNotifier(httpOut.NewOpenFinanceClient(cfg, nil))
-	app := httpIn.NewRouter(
-		httpIn.NewManifestHandler(cfg),
-		httpIn.NewAccountHandler(cfg, repo, command.NewCreateReceivablesAccountHandler(repo, midaz, cfg), query.NewGetCalendarHandler(repo), midaz),
-		httpIn.NewConnectionHandler(cfg, repo, command.NewCreateAcquirerConnectionHandler(repo, factory, encryptor), ingest, factory, encryptor).
-			WithSalesSync(command.NewSyncAcquirerSalesHandler(repo, factory, encryptor, ingest, cfg), command.NewImportAditumEdiHandler(repo, encryptor, ingest, cfg)).
-			WithSecretReplacement(command.NewReplaceConnectionSecretHandler(repo, factory, encryptor)),
-		httpIn.NewSettlementHandler(cfg, repo, settle),
-		httpIn.NewAcquirerWebhookHandler(cfg, repo, ingest, factory, encryptor).WithReverseSaleHandler(reverse),
-		internalToken, gatewayToken,
-	)
-	httpIn.RegisterSalesRoutes(app, httpIn.NewSalesHandler(repo))
-	httpIn.RegisterSaleReversalRoutes(app, httpIn.NewSaleReversalHandler(cfg, reverse))
+
+	// From here on, the same wiring as cmd/app.
+	useCases := bootstrap.NewUseCases(db, bootstrap.Outside{
+		Midaz:       midaz.NewClient(midaz.Options{OnboardingURL: server.URL, TransactionURL: server.URL}, nil),
+		OpenFinance: openfinance.NewClient(server.URL, internalToken, nil),
+		Providers:   factory,
+	}, encryptor, command.Options{
+		OrganizationID: uuid.NewString(), LedgerID: uuid.NewString(),
+		SyncBackfill: 30 * 24 * time.Hour, SyncOverlap: 24 * time.Hour, SyncWindow: 40 * 24 * time.Hour, SyncPageSize: 100,
+	})
+	logger := &libLog.NoneLogger{}
+	telemetry := libOpentelemetry.InitializeTelemetry(&libOpentelemetry.TelemetryConfig{LibraryName: "test", Logger: logger})
+	app := bootstrap.NewApp(useCases, httpIn.Tokens{Internal: internalToken, Gateway: gatewayToken}, "http://localhost:8082", logger, telemetry)
+
 	return &env{outside: world, t: t, app: app, db: db, called: map[string]bool{}}
 }
 
