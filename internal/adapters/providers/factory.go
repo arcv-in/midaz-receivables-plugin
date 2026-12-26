@@ -14,25 +14,25 @@ var (
 // Factory manages the lifecycle and resolution of acquirer provider adapters.
 type Factory struct {
 	mu        sync.RWMutex
-	providers map[domain.AcquirerType]domain.AcquirerProvider
+	providers map[domain.AcquirerType]AcquirerProvider
 }
 
 // NewFactory initializes an empty acquirer provider factory.
 func NewFactory() *Factory {
 	return &Factory{
-		providers: make(map[domain.AcquirerType]domain.AcquirerProvider),
+		providers: make(map[domain.AcquirerType]AcquirerProvider),
 	}
 }
 
 // Register registers a provider implementation under its AcquirerType.
-func (f *Factory) Register(provider domain.AcquirerProvider) {
+func (f *Factory) Register(provider AcquirerProvider) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.providers[provider.Type()] = provider
 }
 
 // Get resolves a registered provider adapter.
-func (f *Factory) Get(acquirerType domain.AcquirerType) (domain.AcquirerProvider, error) {
+func (f *Factory) Get(acquirerType domain.AcquirerType) (AcquirerProvider, error) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 

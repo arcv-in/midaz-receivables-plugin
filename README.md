@@ -83,6 +83,10 @@ A deduction of type `LOAN_REPAYMENT` is what the acquirer kept to pay back a loa
 - **Midaz Console Dynamic Discovery:** Serves `/api/manifest` allowing the plugin to mount dynamically inside the Midaz Console.
 - **Embedded Database Governance:** Runs automated PostgreSQL migrations on boot using `golang-migrate` with distributed advisory locks.
 
+### Unit tests
+
+`go test ./...` needs no database and no network. The use cases run on generated mocks and the repositories on `sqlmock`. After changing an interface, rebuild the mocks with `go generate ./...`. The code layout is described in [docs/02](docs/02-TECHNICAL-ARCHITECTURE.md#2-directory-structure).
+
 ### Endpoint tests
 
 `test/endpoints` calls every route through the real handlers and a real PostgreSQL. Only Midaz, Open Finance and the acquirers are faked, over HTTP. A new route without a successful call makes it fail, and so does any 5xx caused by bad input. Each test creates and drops its own database, so the user needs `CREATEDB`. Without the variable the tests are skipped.
@@ -124,7 +128,13 @@ GATEWAY_API_TOKEN=                 # min 32 chars, different from INTERNAL_API_T
 
 # Open Finance plugin (notified after settlement)
 OPENFINANCE_PLUGIN_URL=http://localhost:8085
+
+# OpenTelemetry (optional; the endpoint is required when enabled)
+ENABLE_TELEMETRY=false
+# OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317
 ```
+
+The service stops when it cannot reach the database at startup or cannot listen on its address, so the orchestrator restarts it.
 
 ### 🔒 Security
 

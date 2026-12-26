@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	libCommons "github.com/LerianStudio/lib-commons/v2/commons"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/shopspring/decimal"
 )
@@ -87,6 +88,11 @@ func (a *Adapter) getMerchantToken(creds *domain.ConnectionCredentials) string {
 
 // ValidateCredentials checks API connectivity against the Aditum Charges API
 func (a *Adapter) ValidateCredentials(ctx context.Context, creds *domain.ConnectionCredentials) error {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "aditum.validate_credentials")
+	defer span.End()
+
 	merchantCode := a.getMerchantCode(creds)
 	if merchantCode == "" {
 		return ErrMissingMerchantCode
@@ -129,6 +135,11 @@ const maxChargesPages = 1000
 // FetchSales retrieves charges from Aditum inside the filter's date window, reading
 // every page (currentPage 1..totalPages). filter.Limit is the page size.
 func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCredentials, filter domain.SalesFilter) ([]domain.Sale, error) {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "aditum.fetch_sales")
+	defer span.End()
+
 	merchantCode := a.getMerchantCode(creds)
 	if merchantCode == "" {
 		return nil, ErrMissingMerchantCode

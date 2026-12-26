@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	libCommons "github.com/LerianStudio/lib-commons/v2/commons"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/providers/webhookauth"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/shopspring/decimal"
@@ -45,6 +46,11 @@ func (a *Adapter) Type() domain.AcquirerType {
 
 // ValidateCredentials checks API connectivity by querying the merchant profile.
 func (a *Adapter) ValidateCredentials(ctx context.Context, creds *domain.ConnectionCredentials) error {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "sumup.validate_credentials")
+	defer span.End()
+
 	if creds.APIKey == "" {
 		return ErrMissingAPIKey
 	}
@@ -81,6 +87,11 @@ const maxHistoryPages = 1000
 // following the history "next" links until every page of the window has been read.
 // filter.Limit is the page size.
 func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCredentials, filter domain.SalesFilter) ([]domain.Sale, error) {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "sumup.fetch_sales")
+	defer span.End()
+
 	if creds.APIKey == "" {
 		return nil, ErrMissingAPIKey
 	}
@@ -137,6 +148,11 @@ func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCreden
 // CompleteSale reads the full transaction, the only place where SumUp sends the fee, the card brand and
 // whether it was debit or credit.
 func (a *Adapter) CompleteSale(ctx context.Context, creds *domain.ConnectionCredentials, sale *domain.Sale) error {
+	_, tracer, _, _ := libCommons.NewTrackingFromContext(ctx)
+
+	ctx, span := tracer.Start(ctx, "sumup.complete_sale")
+	defer span.End()
+
 	if creds.APIKey == "" {
 		return ErrMissingAPIKey
 	}

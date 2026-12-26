@@ -3,8 +3,12 @@ package bootstrap
 import (
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/services/command"
 )
 
+// ApplicationName is the name of the service in logs and traces.
 const ApplicationName = "midaz-plugin-receivables"
 
 // MinSecretLength is the minimum length accepted for shared secrets loaded from env.
@@ -55,7 +59,6 @@ type Config struct {
 
 	// Worker Schedule Settings
 	SyncIntervalMinutes int `env:"SYNC_INTERVAL_MINUTES" default:"60"`
-	WorkerBatchLimit    int `env:"WORKER_BATCH_LIMIT" default:"500"`
 	// Acquirer Sales Sync Worker (pulls sales from SumUp, PagBank and Aditum per connection).
 	// Each connection is synced every acquirer_connections.sync_interval_minutes; the worker
 	// wakes every SALES_SYNC_TICK_SECONDS to find connections that are due.
@@ -70,6 +73,12 @@ type Config struct {
 	// Aditum EDI 3.2 inbox: files dropped in <dir>/<connection_id>/ are imported by the sync
 	// worker and moved to processed/ or failed/. Empty disables the inbox (upload endpoint still works).
 	AditumEdiInboxDir string `env:"ADITUM_EDI_INBOX_DIR" default:""`
+
+	// Traces and metrics, sent to an OpenTelemetry collector.
+	EnableTelemetry         bool   `env:"ENABLE_TELEMETRY" default:"false"`
+	OtelServiceVersion      string `env:"OTEL_RESOURCE_SERVICE_VERSION"`
+	OtelDeploymentEnv       string `env:"OTEL_RESOURCE_DEPLOYMENT_ENVIRONMENT"`
+	OtelColExporterEndpoint string `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
 }
 
 // GetDatabaseURI resolves the active PostgreSQL connection string.
@@ -108,5 +117,41 @@ func (c *Config) Validate() error {
 	if c.GatewayAPIToken == c.InternalAPIToken {
 		return fmt.Errorf("config: GATEWAY_API_TOKEN and INTERNAL_API_TOKEN must be different")
 	}
+	if c.EnableTelemetry && c.OtelColExporterEndpoint == "" {
+		return fmt.Errorf("config: OTEL_EXPORTER_OTLP_ENDPOINT is required when ENABLE_TELEMETRY is true")
+	}
 	return nil
+}
+
+func (c *Config) commandOptions() command.Options {
+	overlap := c.SalesSyncOverlapHours
+	if overlap < 0 { // zero is a choice: ask for nothing again
+		overlap = 24
+	}
+
+	return command.Options{
+		OrganizationID: c.MidazOrganizationID,
+		LedgerID:       c.MidazLedgerID,
+		SyncBackfill:   time.Duration(positiveOr(c.SalesSyncInitialBackfillDays, 30)) * 24 * time.Hour,
+		SyncOverlap:    time.Duration(overlap) * time.Hour,
+		SyncWindow:     time.Duration(positiveOr(c.SalesSyncWindowHours, 24)) * time.Hour,
+		SyncPageSize:   positiveOr(c.SalesSyncPageSize, 100),
+	}
+}
+
+func (c *Config) workerOptions() WorkerOptions {
+	return WorkerOptions{
+		Tick:     time.Duration(c.SalesSyncTickSeconds) * time.Second,
+		Interval: time.Duration(c.SyncIntervalMinutes) * time.Minute,
+		Timeout:  time.Duration(c.SalesSyncTimeoutMinutes) * time.Minute,
+		InboxDir: strings.TrimSpace(c.AditumEdiInboxDir),
+	}
+}
+
+func positiveOr(value, fallback int) int {
+	if value > 0 {
+		return value
+	}
+
+	return fallback
 }

@@ -1,5 +1,7 @@
 # Implementation Plan: Midaz Receivables Plugin
 
+> Historical plan. The file names below are from the first version; the current layout is in [02 - Technical Architecture](02-TECHNICAL-ARCHITECTURE.md#2-directory-structure).
+
 ## 1. Overview & Phased Roadmap
 
 This roadmap breaks down the development of `midaz-plugin-receivables` into 6 disciplined, test-driven phases. Every line of code, entity, database table, API route, and test is authored strictly in **English**.
